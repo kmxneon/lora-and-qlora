@@ -13,7 +13,38 @@ MTNT fr-en 테스트셋(1,022문장, greedy 디코딩) 기준입니다.
 | QLoRA (int8) | 16.69 | 41.46 | −7.51 / −6.07 | 0 |
 
 * **LoRA**는 Base 대비 큰 폭으로 상승했으나, **QLoRA**는 Base보다 낮았습니다. (BLEU·chrF 모두 높을수록 유리하며, 유의어 표현은 낮게 평가될 수 있습니다.)
-* **해석 주의:** int8 양자화 단독 베이스라인이 없어 양자화 자체의 영향인지 학습 과정의 영향인지 구분할 수 없으며, KerasHub `quantize("int8")` 방식으로 QLoRA 논문(4-bit NF4)과 다릅니다.
+* 여기서의 QLoRA는 KerasHub `quantize("int8")` 방식입니다.
+
+## QLoRA 성능 저하 분석
+
+### 1. 양자화 자체의 손실
+
+`setting_0`의 QLoRA는 LoRA B 행렬이 모두 0이어서, 사실상 **int8 양자화만 적용한 모델**입니다. 같은 테스트 문장 20개로 비교한 결과는 다음과 같습니다.
+
+| 모델 | BLEU | chrF |
+| --- | --- | --- |
+| Base | 20.24 | 46.04 |
+| int8 only (`setting_0`) | 17.45 | 43.10 |
+| QLoRA (`setting_2`) | 17.66 | 41.95 |
+
+양자화만으로 점수가 낮아졌고, `setting_2`의 학습이 이를 회복했다는 근거는 보이지 않습니다. 단, 표본이 20문장뿐이고 생성 최대 길이가 다릅니다(`setting_0` 128, `setting_2` 256).
+
+### 2. 학습 설정에 따른 붕괴
+
+| 설정 (평가 문장 수) | lr / rank / epochs | LoRA BLEU | QLoRA BLEU |
+| --- | --- | --- | --- |
+| `setting_1` (500) | 1e-4 / 16 / 2 | 35.10 | 4.80 |
+| `setting_2` (1,022) | 5e-5 / 32 / 1 | 38.45 | 16.69 |
+
+`setting_1`의 QLoRA 출력에서는 프랑스어 반복, `A -> B` 형태의 설명, 깨진 글자가 확인됩니다. 학습 과정이 성능을 해칠 수 있음을 시사하지만, 여러 설정(seq_len, 학습 데이터 수 포함)이 함께 달라 원인을 분리할 수는 없습니다.
+
+### 3. `setting_2`의 양상
+
+출력 길이는 정상 범위(참조의 1.04배)이지만 n-gram 정밀도가 낮습니다. 문장별 chrF 기준(±1점 초과 차이)으로 Base보다 나빠진 문장이 643개, 좋아진 문장이 287개이며, 원문의 의미에서 벗어난 번역이 관찰됩니다.
+
+### 추정 원인 (미검증)
+
+Keras의 int8 모드는 가중치와 층 입력을 양자화하고, 역전파는 복원한 가중치로 근사합니다. 이로 인한 gradient 오차가 batch size 1, AdamW 학습에서 누적됐을 가능성이 있습니다.
 
 ## 설정 및 프롬프트
 
@@ -27,7 +58,6 @@ Translate French into English:
 <start_of_turn>model
 Translation:
 {target}<end_of_turn>
-
 ```
 
 ## 실행 방법
@@ -49,4 +79,5 @@ Translation:
 저장 경로: `MyDrive/gemma_mtnt_eval/setting_{hyper_setting}/` (`base.jsonl`, `lora.jsonl`, `qlora.jsonl`, `lora_weights.lora.h5`, `qlora_weights.lora.h5`, `eval_results.csv`)
 
 * 프롬프트 토큰까지 loss에 반영되므로 응답(`dst`) 구간 마스킹 필요
-* int8-only 비교군 추가 및 LoRA/QLoRA 별도 하이퍼파라미터·다중 seed 검증 필요
+* 전체 1,022문장에 대한 int8-only 평가 필요
+* QLoRA 학습률을 낮춘 실험(예: 1e-5), 학습 loss 기록, 다중 seed 검증 필요
