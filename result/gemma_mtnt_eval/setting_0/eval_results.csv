@@ -1,0 +1,4 @@
+﻿model,BLEU,chrF,n,empty
+base,20.24,46.04,20,0
+lora,20.24,46.04,20,0
+qlora,17.45,43.1,20,0
